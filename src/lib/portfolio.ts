@@ -1,0 +1,68 @@
+// Portfolio: every engagement and partner project with the same columns. Progress comes from milestones
+// and the prep work under them (a milestone's subtasks), so a 104-task project and an 8-task one read the same way.
+import { and, eq, inArray, isNull } from "drizzle-orm";
+import { db } from "@/db";
+import { clients, engagements, tasks } from "@/db/schema";
+import { categoryOf, DEAL_STAGES, DELIVERY_STAGES, journeyLabel } from "@/lib/constants";
+
+export type Readiness = "done" | "on_pace" | "watch" | "at_risk" | "no_date" | "no_prep";
+export type PortfolioMilestone = { id: string; title: string; due: string | null; done: number; total: number; overduePrep: number; readiness: Readiness };
+export type PortfolioRow = {
+  id: string; slug: string; client: string; name: string; partner: boolean; stage: string; health: string | null;
+  overall: { done: number; total: number } | null; milestones: PortfolioMilestone[]; atRisk: number;
+};
+
+const DAY = 86_400_000;
+const daysUntil = (iso: string, today: string) => Math.round((Date.parse(iso) - Date.parse(today)) / DAY);
+
+/** At risk: due within 14 days and under half ready, prep overdue, or the milestone itself late. Watch: due within 30 days and under half ready. */
+export function readinessOf(m: { due: string | null; done: number; total: number; overduePrep: number; complete: boolean }, today: string): Readiness {
+  if (m.complete) return "done";
+  if (m.overduePrep > 0) return "at_risk";
+  if (m.due && daysUntil(m.due, today) < 0) return "at_risk";
+  // Without prep under it, there's nothing to measure readiness against.
+  if (m.total === 0) return "no_prep";
+  if (!m.due) return "no_date";
+  const left = daysUntil(m.due, today);
+  const ready = m.total ? m.done / m.total : 0;
+  if (left < 0) return "at_risk";
+  if (left <= 14 && ready < 0.5) return "at_risk";
+  if (left <= 30 && ready < 0.5) return "watch";
+  return "on_pace";
+}
+
+export async function loadPortfolio(today = new Date().toISOString().slice(0, 10)): Promise<PortfolioRow[]> {
+  const rows = await db.select({ e: engagements, c: clients }).from(engagements)
+    .innerJoin(clients, eq(clients.id, engagements.clientId)).where(isNull(engagements.archivedAt));
+  const projects = rows.filter((r) => categoryOf(r.e.category).section !== "creative");
+  if (!projects.length) return [];
+  const all = await db.select({ id: tasks.id, engagementId: tasks.engagementId, title: tasks.title, status: tasks.status, dueDate: tasks.dueDate, isMilestone: tasks.isMilestone, parentTaskId: tasks.parentTaskId })
+    .from(tasks).where(inArray(tasks.engagementId, projects.map((p) => p.e.id)));
+
+  const out = projects.map(({ e, c }) => {
+    const ts = all.filter((t) => t.engagementId === e.id);
+    const milestones = ts.filter((t) => t.isMilestone).map((m) => {
+      const prep = ts.filter((t) => t.parentTaskId === m.id);
+      const done = prep.filter((t) => t.status === "done").length;
+      const overduePrep = prep.filter((t) => t.status !== "done" && t.dueDate && t.dueDate < today).length;
+      return { id: m.id, title: m.title, due: m.dueDate, done, total: prep.length, overduePrep,
+        readiness: readinessOf({ due: m.dueDate, done, total: prep.length, overduePrep, complete: m.status === "done" }, today) };
+    });
+    // Open milestones first, soonest date first; finished ones last.
+    milestones.sort((a, b) => Number(a.readiness === "done") - Number(b.readiness === "done") || (a.due ?? "9999").localeCompare(b.due ?? "9999"));
+    const total = milestones.reduce((n, m) => n + m.total, 0);
+    const partner = categoryOf(e.category).section === "partner";
+    const stageId = e.journeyStage as string;
+    const stage = partner ? "Partner"
+      : DEAL_STAGES.some((s) => s.id === stageId && s.id !== "closed_won") ? `Deal · ${journeyLabel(stageId).split(" - ")[0]}`
+      : DELIVERY_STAGES.find((s) => s.id === stageId)?.short ?? journeyLabel(stageId);
+    return {
+      id: e.id, slug: e.slug, client: c.name, name: e.name, partner, stage, health: e.health,
+      overall: total ? { done: milestones.reduce((n, m) => n + m.done, 0), total } : null,
+      milestones, atRisk: milestones.filter((m) => m.readiness === "at_risk").length,
+    } satisfies PortfolioRow;
+  });
+  // Most at-risk milestones first, then the project with the nearest open milestone.
+  const nextDue = (r: PortfolioRow) => r.milestones.find((m) => m.readiness !== "done" && m.due)?.due ?? "9999";
+  return out.sort((a, b) => b.atRisk - a.atRisk || nextDue(a).localeCompare(nextDue(b)) || a.client.localeCompare(b.client));
+}

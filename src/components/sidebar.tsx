@@ -88,6 +88,7 @@ export function Sidebar({ me, engagements }: { me: { name: string; email: string
       </Link>
       <NavLink href="/" icon="home" label="My Work" active={pathname === "/"} />
       <NavLink href="/team" icon="team" label="Team" active={pathname.startsWith("/team")} />
+      <NavLink href="/portfolio" icon="chart" label="Portfolio" active={pathname.startsWith("/portfolio")} />
 
       {SECTIONS.map((sec) => {
         const inSection = engagements.filter((e) => categoryOf(e.category).section === sec.id);
