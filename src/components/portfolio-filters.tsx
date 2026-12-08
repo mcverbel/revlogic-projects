@@ -26,7 +26,7 @@ export function PortfolioFilters({ leads, shown, total }: { leads: { id: string;
         <option value="all">Stage: Any</option><option value="deal">Deal</option><option value="delivery">Kickoff &amp; in delivery</option>
       </select>
       <select className={sel} aria-label="Readiness" value={get("ready") || "all"} onChange={(e) => set("ready", e.target.value)}>
-        <option value="all">Readiness: Any</option><option value="at_risk">At risk</option><option value="watch">Watch</option><option value="on_pace">On pace</option><option value="none">No prep yet</option>
+        <option value="all">Readiness: Any</option><option value="at_risk">At risk</option><option value="watch">Watch</option><option value="on_pace">On pace</option><option value="none">Nothing to measure yet</option>
       </select>
       <select className={sel} aria-label="Lead" value={get("lead") || "all"} onChange={(e) => set("lead", e.target.value)}>
         <option value="all">Lead: Anyone</option>{leads.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}

@@ -10,7 +10,7 @@ export type PortfolioMilestone = { id: string; title: string; due: string | null
 export type PortfolioRow = {
   id: string; slug: string; client: string; name: string; partner: boolean; stage: string; stageGroup: "deal" | "delivery" | "partner"; health: string | null;
   lead: { id: string; name: string } | null;
-  overall: { done: number; total: number } | null; milestones: PortfolioMilestone[]; atRisk: number;
+  overall: { done: number; total: number } | null; milestones: PortfolioMilestone[]; atRisk: number; undated: number;
 };
 
 const DAY = 86_400_000;
@@ -44,16 +44,24 @@ export async function loadPortfolio(today = new Date().toISOString().slice(0, 10
 
   const out = projects.map(({ e, c }) => {
     const ts = all.filter((t) => t.engagementId === e.id);
+    // A milestone's work = tasks due after the previous milestone date and up to its own date, plus anything
+    // placed under it as a subtask. Milestones on the same date share the same window. Undated tasks don't count.
+    const work = ts.filter((t) => !t.isMilestone);
+    const dates = [...new Set(ts.filter((t) => t.isMilestone && t.dueDate).map((t) => t.dueDate!))].sort();
     const milestones = ts.filter((t) => t.isMilestone).map((m) => {
-      const prep = ts.filter((t) => t.parentTaskId === m.id);
+      const prev = m.dueDate ? dates.filter((d) => d < m.dueDate!).at(-1) ?? null : null;
+      const inWindow = m.dueDate ? work.filter((t) => t.dueDate && t.dueDate <= m.dueDate! && (!prev || t.dueDate > prev)) : [];
+      const prep = [...new Map([...inWindow, ...work.filter((t) => t.parentTaskId === m.id)].map((t) => [t.id, t])).values()];
       const done = prep.filter((t) => t.status === "done").length;
       const overduePrep = prep.filter((t) => t.status !== "done" && t.dueDate && t.dueDate < today).length;
-      return { id: m.id, title: m.title, due: m.dueDate, done, total: prep.length, overduePrep,
+      return { id: m.id, title: m.title, due: m.dueDate, done, total: prep.length, overduePrep, prepIds: prep.map((t) => t.id),
         readiness: readinessOf({ due: m.dueDate, done, total: prep.length, overduePrep, complete: m.status === "done" }, today) };
     });
     // Open milestones first, soonest date first; finished ones last.
     milestones.sort((a, b) => Number(a.readiness === "done") - Number(b.readiness === "done") || (a.due ?? "9999").localeCompare(b.due ?? "9999"));
-    const total = milestones.reduce((n, m) => n + m.total, 0);
+    // Overall counts each task once, even if two milestones share it.
+    const counted = [...new Set(milestones.flatMap((m) => m.prepIds))].map((id) => work.find((t) => t.id === id)!);
+    const total = counted.length;
     const partner = categoryOf(e.category).section === "partner";
     const stageId = e.journeyStage as string;
     const stage = partner ? "Partner"
@@ -63,8 +71,9 @@ export async function loadPortfolio(today = new Date().toISOString().slice(0, 10
     return {
       id: e.id, slug: e.slug, client: c.name, name: e.name, partner, stage, stageGroup, health: e.health,
       lead: leads.find((l) => l.id === e.leadUserId) ?? null,
-      overall: total ? { done: milestones.reduce((n, m) => n + m.done, 0), total } : null,
-      milestones, atRisk: milestones.filter((m) => m.readiness === "at_risk").length,
+      overall: total ? { done: counted.filter((t) => t.status === "done").length, total } : null,
+      milestones: milestones.map(({ prepIds: _ids, ...m }) => m), atRisk: milestones.filter((m) => m.readiness === "at_risk").length, // eslint-disable-line @typescript-eslint/no-unused-vars
+      undated: work.filter((t) => t.status !== "done" && !t.dueDate).length,
     } satisfies PortfolioRow;
   });
   // Most at-risk milestones first, then the project with the nearest open milestone.

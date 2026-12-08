@@ -31,7 +31,7 @@ function Milestone({ m }: { m: PortfolioMilestone }) {
         <span className={`truncate ${m.readiness === "done" ? "text-ink-3 line-through" : ""}`} title={m.title}>{m.title}</span>
       </span>
       <span className="h-[7px] rounded bg-line overflow-hidden" aria-hidden><span className="block h-[7px]" style={{ width: `${pct}%`, background: t.bar }} /></span>
-      <span className="text-ink-3 whitespace-nowrap">{m.total ? `${m.done} of ${m.total}` : "no prep yet"}</span>
+      <span className="text-ink-3 whitespace-nowrap">{m.total ? `${m.done} of ${m.total}` : m.due ? "no tasks due" : "—"}</span>
       <span className={`justify-self-start whitespace-nowrap text-[11.5px] font-semibold px-2 py-0.5 rounded-full ${t.cls}`}
         title={m.overduePrep ? `${m.overduePrep} prep task${m.overduePrep === 1 ? "" : "s"} overdue` : undefined}>{tag}</span>
     </div>
@@ -56,7 +56,7 @@ export default async function PortfolioPage({ searchParams }: { searchParams: Pr
         <div className="card overflow-x-auto">
           <div className="min-w-[900px]">
             <div className="grid grid-cols-[minmax(200px,.7fr)_110px_minmax(520px,2fr)] gap-5 px-5 py-3 text-xs font-semibold text-ink-3 border-b border-line">
-              <span>Project</span><span>Overall</span><span>Key milestones · prep ready · due</span>
+              <span>Project</span><span>Overall</span><span>Key milestones · work due before it · due date</span>
             </div>
             {rows.map((r) => {
               const shown = r.milestones.slice(0, 3);
@@ -75,10 +75,15 @@ export default async function PortfolioPage({ searchParams }: { searchParams: Pr
                   </div>
                   <div>
                     <div className={`text-[24px] font-semibold leading-tight ${pct === null ? "text-ink-3" : ""}`}>{pct === null ? "—" : `${pct}%`}</div>
-                    <div className="text-[11.5px] text-ink-3">{r.overall ? `${r.overall.done} of ${r.overall.total} prep tasks` : "no prep under milestones"}</div>
+                    <div className="text-[11.5px] text-ink-3">{r.overall ? `${r.overall.done} of ${r.overall.total} tasks done` : "no dated tasks yet"}</div>
                   </div>
                   <div className="flex flex-col gap-2 min-w-0">
                     {r.milestones.length === 0 && <span className="text-[13px] text-ink-3">No milestones on the Plan yet.</span>}
+                    {r.undated > 0 && (
+                      <Link href={`/e/${r.slug}/plan`} className="self-start text-[12px] no-underline text-[#f2c27b] bg-[#43361f] rounded-md px-2 py-0.5 hover:underline">
+                        {r.undated} open task{r.undated === 1 ? " has" : "s have"} no due date, so {r.undated === 1 ? "it isn't" : "they aren't"} counted →
+                      </Link>
+                    )}
                     {shown.map((m) => <Milestone key={m.id} m={m} />)}
                     {more.length > 0 && (
                       <details className="group">
@@ -96,8 +101,8 @@ export default async function PortfolioPage({ searchParams }: { searchParams: Pr
         </div>
       )}
       <p className="m-0 text-xs text-ink-3 max-w-[900px]">
-        Overall shows how much of the work leading up to each milestone is done. At risk means a milestone is close and under half ready, or its prep work is overdue.
-        To add prep work, hover a milestone on a project&apos;s Plan and click “+ Subtask”.
+        Each milestone counts the tasks due after the previous milestone and up to its own date. Overall is the share of those tasks that are done.
+        At risk means a milestone is close and under half done, or work due before it is overdue. Tasks without a due date aren&apos;t counted.
       </p>
     </section>
   );
