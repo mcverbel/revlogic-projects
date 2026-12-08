@@ -1,6 +1,8 @@
 import Link from "next/link";
 import { requireUser } from "@/lib/session";
-import { loadPortfolio, type PortfolioMilestone, type Readiness } from "@/lib/portfolio";
+import { Suspense } from "react";
+import { filterPortfolio, loadPortfolio, type PortfolioFilters as Filters, type PortfolioMilestone, type Readiness } from "@/lib/portfolio";
+import { PortfolioFilters } from "@/components/portfolio-filters";
 import { fmtDate } from "@/lib/format";
 import { Empty } from "@/components/ui";
 
@@ -36,17 +38,21 @@ function Milestone({ m }: { m: PortfolioMilestone }) {
   );
 }
 
-export default async function PortfolioPage() {
+export default async function PortfolioPage({ searchParams }: { searchParams: Promise<Filters> }) {
   await requireUser();
-  const rows = await loadPortfolio();
+  const all = await loadPortfolio();
+  const rows = filterPortfolio(all, await searchParams);
+  const leads = [...new Map(all.filter((r) => r.lead).map((r) => [r.lead!.id, r.lead!])).values()].sort((a, b) => a.name.localeCompare(b.name));
   return (
     <section className="flex flex-col gap-5 max-w-[1240px]">
       <div>
         <h1 className="m-0 text-[26px] font-semibold" style={{ fontFamily: "var(--font-display)" }}>Portfolio</h1>
-        <p className="m-0 mt-1.5 text-ink-2 max-w-[820px]">Every engagement and partner project with the same columns. A milestone&apos;s readiness comes from the prep work under it (its subtasks), so projects of any size read the same way.</p>
+        <p className="m-0 mt-1.5 text-ink-2 max-w-[820px]">A shared view of all our projects: where each one stands on its key milestones, how ready we are for what&apos;s coming up, and what needs attention.</p>
       </div>
 
-      {rows.length === 0 ? <div className="card"><Empty>No active projects yet.</Empty></div> : (
+      <Suspense><PortfolioFilters leads={leads} shown={rows.length} total={all.length} /></Suspense>
+
+      {rows.length === 0 ? <div className="card"><Empty>{all.length ? "No projects match these filters." : "No active projects yet."}</Empty></div> : (
         <div className="card overflow-x-auto">
           <div className="min-w-[900px]">
             <div className="grid grid-cols-[minmax(200px,.7fr)_110px_minmax(520px,2fr)] gap-5 px-5 py-3 text-xs font-semibold text-ink-3 border-b border-line">
@@ -90,8 +96,8 @@ export default async function PortfolioPage() {
         </div>
       )}
       <p className="m-0 text-xs text-ink-3 max-w-[900px]">
-        Overall = prep tasks done ÷ all prep tasks under the project&apos;s milestones. To add prep, hover a milestone on the Plan and click “+ Subtask”.
-        At risk: due within 14 days and under half ready, or prep overdue. Watch: due within 30 days and under half ready.
+        Overall shows how much of the work leading up to each milestone is done. At risk means a milestone is close and under half ready, or its prep work is overdue.
+        To add prep work, hover a milestone on a project&apos;s Plan and click “+ Subtask”.
       </p>
     </section>
   );

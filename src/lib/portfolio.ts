@@ -2,13 +2,14 @@
 // and the prep work under them (a milestone's subtasks), so a 104-task project and an 8-task one read the same way.
 import { and, eq, inArray, isNull } from "drizzle-orm";
 import { db } from "@/db";
-import { clients, engagements, tasks } from "@/db/schema";
+import { clients, engagements, tasks, users } from "@/db/schema";
 import { categoryOf, DEAL_STAGES, DELIVERY_STAGES, journeyLabel } from "@/lib/constants";
 
 export type Readiness = "done" | "on_pace" | "watch" | "at_risk" | "no_date" | "no_prep";
 export type PortfolioMilestone = { id: string; title: string; due: string | null; done: number; total: number; overduePrep: number; readiness: Readiness };
 export type PortfolioRow = {
-  id: string; slug: string; client: string; name: string; partner: boolean; stage: string; health: string | null;
+  id: string; slug: string; client: string; name: string; partner: boolean; stage: string; stageGroup: "deal" | "delivery" | "partner"; health: string | null;
+  lead: { id: string; name: string } | null;
   overall: { done: number; total: number } | null; milestones: PortfolioMilestone[]; atRisk: number;
 };
 
@@ -36,6 +37,8 @@ export async function loadPortfolio(today = new Date().toISOString().slice(0, 10
     .innerJoin(clients, eq(clients.id, engagements.clientId)).where(isNull(engagements.archivedAt));
   const projects = rows.filter((r) => categoryOf(r.e.category).section !== "creative");
   if (!projects.length) return [];
+  const leadIds = [...new Set(projects.map((p) => p.e.leadUserId).filter(Boolean))] as string[];
+  const leads = leadIds.length ? await db.select({ id: users.id, name: users.name }).from(users).where(inArray(users.id, leadIds)) : [];
   const all = await db.select({ id: tasks.id, engagementId: tasks.engagementId, title: tasks.title, status: tasks.status, dueDate: tasks.dueDate, isMilestone: tasks.isMilestone, parentTaskId: tasks.parentTaskId })
     .from(tasks).where(inArray(tasks.engagementId, projects.map((p) => p.e.id)));
 
@@ -56,8 +59,10 @@ export async function loadPortfolio(today = new Date().toISOString().slice(0, 10
     const stage = partner ? "Partner"
       : DEAL_STAGES.some((s) => s.id === stageId && s.id !== "closed_won") ? `Deal · ${journeyLabel(stageId).split(" - ")[0]}`
       : DELIVERY_STAGES.find((s) => s.id === stageId)?.short ?? journeyLabel(stageId);
+    const stageGroup = partner ? "partner" as const : DELIVERY_STAGES.some((s) => s.id === stageId) ? "delivery" as const : "deal" as const;
     return {
-      id: e.id, slug: e.slug, client: c.name, name: e.name, partner, stage, health: e.health,
+      id: e.id, slug: e.slug, client: c.name, name: e.name, partner, stage, stageGroup, health: e.health,
+      lead: leads.find((l) => l.id === e.leadUserId) ?? null,
       overall: total ? { done: milestones.reduce((n, m) => n + m.done, 0), total } : null,
       milestones, atRisk: milestones.filter((m) => m.readiness === "at_risk").length,
     } satisfies PortfolioRow;
@@ -65,4 +70,23 @@ export async function loadPortfolio(today = new Date().toISOString().slice(0, 10
   // Most at-risk milestones first, then the project with the nearest open milestone.
   const nextDue = (r: PortfolioRow) => r.milestones.find((m) => m.readiness !== "done" && m.due)?.due ?? "9999";
   return out.sort((a, b) => b.atRisk - a.atRisk || nextDue(a).localeCompare(nextDue(b)) || a.client.localeCompare(b.client));
+}
+
+export type PortfolioFilters = { type?: string; stage?: string; ready?: string; lead?: string; sort?: string };
+
+/** Readiness filter matches a project when any of its open milestones has that readiness; "none" = nothing to measure yet. */
+export function filterPortfolio(rows: PortfolioRow[], f: PortfolioFilters) {
+  const out = rows.filter((r) => {
+    if (f.type === "engagement" && r.partner) return false;
+    if (f.type === "partner" && !r.partner) return false;
+    if ((f.stage === "deal" || f.stage === "delivery") && r.stageGroup !== f.stage) return false;
+    if (f.lead && r.lead?.id !== f.lead) return false;
+    if (f.ready === "none") return !r.overall;
+    if (f.ready && f.ready !== "all") return r.milestones.some((m) => m.readiness === f.ready);
+    return true;
+  });
+  const nextDue = (r: PortfolioRow) => r.milestones.find((m) => m.readiness !== "done" && m.due)?.due ?? "9999";
+  if (f.sort === "next") out.sort((a, b) => nextDue(a).localeCompare(nextDue(b)) || a.client.localeCompare(b.client));
+  if (f.sort === "name") out.sort((a, b) => a.client.localeCompare(b.client) || a.name.localeCompare(b.name));
+  return out;
 }
