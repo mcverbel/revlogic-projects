@@ -35,6 +35,14 @@ export function PlanView({ engagementId, tasks, phases, people, me }: { engageme
   const search = useSearchParams();
   const [view, setView] = useState<"list" | "timeline">((search.get("view") as "timeline") ?? "list");
   const [filter, setFilter] = useState<Filter>("all");
+  // Phase filter: one phase ("p:<id>"), every phase of one REV ("rev:rampREV"), or everything (""). Kept in the address.
+  const [phaseSel, setPhaseSel] = useState(search.get("phase") ?? "");
+  const pickPhase = (v: string) => {
+    setPhaseSel(v);
+    const q = new URLSearchParams(search.toString());
+    if (v) q.set("phase", v); else q.delete("phase");
+    router.replace(q.size ? `${pathname}?${q}` : pathname, { scroll: false });
+  };
   const [fmt, setFmt] = useState("");
   const [newTitle, setNewTitle] = useState("");
   const [newPhase, setNewPhase] = useState("");
@@ -63,14 +71,23 @@ export function PlanView({ engagementId, tasks, phases, people, me }: { engageme
   const isTop = (t: FullTask) => !t.parentTaskId || !tasks.some((p) => p.id === t.parentTaskId);
   const childrenOf = (t: FullTask) => (kids.get(t.id) ?? []).filter((c) => filter === "all" || matches(c));
   // A parent stays visible when any of its subtasks match the filter, so they're never orphaned.
-  const shownTop = tasks.filter((t) => isTop(t) && (matches(t) || childrenOf(t).length > 0));
+  // Phases named like "rampREV M3 · …" or "Shared M1 · …" group under their first word.
+  const revOf = (name: string) => { const w = name.trim().split(/\s+/)[0] ?? ""; return /REV$/i.test(w) || /^shared$/i.test(w) ? w : null; };
+  const revs = [...new Set(phases.map((p) => revOf(p.name)).filter(Boolean))] as string[];
+  const inPhase = (t: FullTask) => {
+    if (!phaseSel) return true;
+    if (phaseSel === "none") return !t.phaseId || !phases.some((p) => p.id === t.phaseId);
+    if (phaseSel.startsWith("rev:")) { const ph = phases.find((p) => p.id === t.phaseId); return !!ph && revOf(ph.name) === phaseSel.slice(4); }
+    return t.phaseId === phaseSel.slice(2);
+  };
+  const shownTop = tasks.filter((t) => isTop(t) && inPhase(t) && (matches(t) || childrenOf(t).length > 0));
   const visible = shownTop.flatMap((t) => [t, ...childrenOf(t)]);
   const groups = useMemo(() => {
     const g = phases.map((p) => ({ id: p.id, name: p.name, tasks: shownTop.filter((t) => t.phaseId === p.id) }));
     const none = shownTop.filter((t) => !t.phaseId || !phases.some((p) => p.id === t.phaseId));
     if (none.length || !phases.length) g.push({ id: "none", name: phases.length ? "No phase" : "Tasks", tasks: none });
-    return g;
-  }, [phases, shownTop]); // eslint-disable-line react-hooks/exhaustive-deps
+    return phaseSel ? g.filter((x) => x.tasks.length > 0) : g;
+  }, [phases, shownTop, phaseSel]); // eslint-disable-line react-hooks/exhaustive-deps
   const person = (id?: string | null) => people.find((p) => p.id === id);
 
   return (
@@ -86,6 +103,16 @@ export function PlanView({ engagementId, tasks, phases, people, me }: { engageme
             <button aria-pressed={filter === "milestone"} onClick={() => setFilter("milestone")}><span aria-hidden className="inline-block w-2 h-2 rotate-45 bg-mint-2 mr-1.5" />Milestones</button>
             <button aria-pressed={filter === "content"} onClick={() => setFilter("content")}><span className="inline-flex align-[-2px] mr-1"><ContentIcon size={13} /></span>Content</button>
           </div>
+          {phases.length > 0 && (
+            <select className="field min-h-11 w-52" aria-label="Phase" value={phaseSel} onChange={(e) => pickPhase(e.target.value)}>
+              <option value="">Phase: All</option>
+              {revs.length > 1 && <optgroup label="By REV">{revs.map((r) => <option key={r} value={`rev:${r}`}>All {r} phases</option>)}</optgroup>}
+              <optgroup label="Phases">
+                {phases.map((p) => <option key={p.id} value={`p:${p.id}`}>{p.name}</option>)}
+                {tasks.some((t) => !t.phaseId) && <option value="none">No phase</option>}
+              </optgroup>
+            </select>
+          )}
           {filter === "content" && <select className="field min-h-11 w-40" aria-label="Content format" value={fmt} onChange={(e) => setFmt(e.target.value)}>
             <option value="">All formats</option>{CONTENT_FORMATS.map((f) => <option key={f.id} value={f.id}>{f.label}</option>)}
           </select>}
@@ -104,6 +131,7 @@ export function PlanView({ engagementId, tasks, phases, people, me }: { engageme
             <div className={`${GRID} px-4 py-3 text-xs font-semibold text-ink-3 border-b border-line`}>
               <span /><span>Task</span><span>Assigned to</span><span>Status</span><span>Due</span><span>Priority</span><span>Notes</span><span>Links</span>
             </div>
+            {groups.length === 0 && <div className="px-4 py-6"><Empty>Nothing in this phase matches.</Empty></div>}
             {groups.map((g) => (
               <div key={g.id}>
                 <div className="px-4 pt-3 pb-2 bg-panel-2 border-b border-line-2 text-xs font-semibold text-ink-2">{g.name} <span className="text-ink-3 font-normal">· {g.tasks.length}</span></div>
