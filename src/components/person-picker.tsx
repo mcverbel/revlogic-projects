@@ -22,9 +22,10 @@ export function rank(people: PickPerson[], q: string) {
 }
 
 /** Popover list with a search box. Rendered in a portal so table rows and drawers never clip it. */
-function PickerPopover({ anchor, people, selected, noneLabel, onPick, onClose, placeholder }: {
+function PickerPopover({ anchor, people, selected, noneLabel, onPick, onClose, placeholder, ownerId, onMakeOwner, hint }: {
   anchor: HTMLElement; people: PickPerson[]; selected: string[]; noneLabel?: string;
   onPick: (id: string | null) => void; onClose: () => void; placeholder: string;
+  ownerId?: string | null; onMakeOwner?: (id: string) => void; hint?: string;
 }) {
   const [q, setQ] = useState("");
   const [active, setActive] = useState(0);
@@ -87,11 +88,16 @@ function PickerPopover({ anchor, people, selected, noneLabel, onPick, onClose, p
                 <span className={`text-[13.5px] truncate ${p ? "text-ink" : "text-ink-3"}`}>{p ? p.name : noneLabel}</span>
                 {p?.email && <span className="text-[11.5px] text-ink-3 truncate">{p.email}</span>}
               </span>
+              {p && onMakeOwner && on && (p.id === ownerId
+                ? <span className="text-[10.5px] font-semibold px-1.5 py-0.5 rounded bg-mint-bg text-mint shrink-0">Owner</span>
+                : <button type="button" onMouseDown={(e) => { e.preventDefault(); e.stopPropagation(); onMakeOwner(p.id); }}
+                    className={`text-[11px] text-ink-3 hover:text-mint shrink-0 cursor-pointer ${i === active ? "" : "opacity-0"}`}>Make owner</button>)}
               {on && <svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" className="text-mint shrink-0"><path d="M20 6 9 17l-5-5" /></svg>}
             </li>
           );
         })}
       </ul>
+      {hint && <div className="px-3 py-2 border-t border-line-2 text-[11.5px] text-ink-3">{hint}</div>}
     </div>,
     document.body,
   );
@@ -165,4 +171,56 @@ export function PersonField({ name, people, defaultValue = null, noneLabel = "Un
 }) {
   const [v, setV] = useState(defaultValue);
   return <><input type="hidden" name={name} value={v ?? ""} /><PersonPicker people={people} value={v} onChange={setV} noneLabel={noneLabel} label={label} /></>;
+}
+
+/**
+ * Assign as many people as you like; everyone is equal on screen.
+ * Under the hood the first person is stored as the task's owner (My Work, reminders and Slack DMs rely on it),
+ * and unticking them simply passes that to the next person.
+ */
+export function TeamPicker({ people, ownerId, assigneeIds, onChange, compact = false, className = "", noneLabel = "Unassigned" }: {
+  people: PickPerson[]; ownerId: string | null; assigneeIds: string[];
+  onChange: (next: { ownerId: string | null; assigneeIds: string[] }) => void; compact?: boolean; className?: string; noneLabel?: string;
+}) {
+  const [open, setOpen] = useState(false);
+  const [owner, setOwner] = useState(ownerId);
+  const [others, setOthers] = useState(assigneeIds.filter((id) => id !== ownerId));
+  useEffect(() => { setOwner(ownerId); setOthers(assigneeIds.filter((id) => id !== ownerId)); }, [ownerId, assigneeIds.join(",")]); // eslint-disable-line react-hooks/exhaustive-deps
+  const btn = useRef<HTMLButtonElement>(null);
+  const selected = [...(owner ? [owner] : []), ...others];
+  const commit = (o: string | null, a: string[]) => { setOwner(o); setOthers(a); onChange({ ownerId: o, assigneeIds: a }); };
+  const toggle = (id: string | null) => {
+    if (!id) return commit(null, []);
+    if (id === owner) { const [next, ...rest] = others; return commit(next ?? null, rest); }
+    if (others.includes(id)) return commit(owner, others.filter((x) => x !== id));
+    return owner ? commit(owner, [...others, id]) : commit(id, others);
+  };
+  const lead = people.find((p) => p.id === owner);
+  const extra = others.map((id) => people.find((p) => p.id === id)).filter(Boolean) as PickPerson[];
+  const label = selected.length ? [lead?.name, ...extra.map((p) => p.name)].filter(Boolean).join(", ") : "Unassigned";
+  return (
+    <>
+      <button ref={btn} type="button" aria-label={`Assigned to: ${label}`} aria-haspopup="listbox" aria-expanded={open}
+        onClick={() => setOpen((o) => !o)}
+        className={`group inline-flex items-center gap-2 min-w-0 text-left cursor-pointer rounded-lg border transition-colors ${compact
+          ? "min-h-8 px-1.5 border-transparent hover:border-line-3 hover:bg-sunken"
+          : "min-h-[38px] px-2.5 border-line-3 bg-sunken hover:border-ink-3"} ${open ? "border-mint-2!" : ""} ${className}`}>
+        {lead ? <Avatar name={lead.name} src={lead.avatarUrl} size={compact ? 22 : 24} />
+          : <span className={`${compact ? "w-[22px] h-[22px]" : "w-6 h-6"} rounded-full border border-dashed border-line-3 shrink-0`} />}
+        <span className={`truncate flex-1 text-[13.5px] ${lead ? "text-ink" : "text-ink-3"}`}>{lead ? (extra.length ? `${lead.name.split(" ")[0]} +${extra.length}` : lead.name) : noneLabel}</span>
+        {extra.length > 0 && (
+          <span className="inline-flex items-center shrink-0" title={extra.map((p) => p.name).join(", ")}>
+            {extra.slice(0, 3).map((p) => <span key={p.id} className="-ml-1.5 rounded-full border-2 border-panel"><Avatar name={p.name} src={p.avatarUrl} size={20} /></span>)}
+            {extra.length > 3 && <span className="ml-1 text-[11.5px] text-ink-3">+{extra.length - 3}</span>}
+          </span>
+        )}
+        <svg aria-hidden="true" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" className={`text-ink-3 shrink-0 ${compact ? "opacity-0 group-hover:opacity-100" : ""}`}><path d="m6 9 6 6 6-6" /></svg>
+      </button>
+      {open && btn.current && (
+        <PickerPopover anchor={btn.current} people={people} selected={selected} noneLabel="Unassigned" placeholder="Search people…"
+          hint="Pick as many people as you need."
+          onClose={() => setOpen(false)} onPick={toggle} />
+      )}
+    </>
+  );
 }

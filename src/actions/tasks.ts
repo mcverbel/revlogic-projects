@@ -203,3 +203,24 @@ export async function bulkTaskStatus(ids: string[], status: typeof tasks.$inferI
   await db.update(tasks).set({ status, updatedAt: new Date() }).where(and(inArray(tasks.id, ids)));
   revalidatePath("/", "layout");
 }
+
+/** Owner and assignees in one save (the task list's people dropdown). New people get the usual Slack DM. */
+export async function setTaskPeople(taskId: string, ownerId: string | null, assigneeIds: string[]) {
+  const me = await requireUser();
+  const { t: before, e } = await taskWithEngagement(taskId);
+  const others = [...new Set(assigneeIds)].filter((id) => id !== ownerId);
+  if (ownerId !== before.ownerId) {
+    await db.update(tasks).set({ ownerId, updatedAt: new Date() }).where(eq(tasks.id, taskId));
+    if (ownerId) {
+      await logActivity({ engagementId: e.id, actorId: me.id, entityType: "task", entityId: taskId, action: "assigned", summary: `changed the owner of "${before.title}"` });
+      await notifyTask({ to: ownerId, by: me, kind: "owner", taskId, title: before.title, dueDate: before.dueDate, engagementId: e.id });
+    }
+  }
+  const current = (await db.select().from(taskAssignees).where(eq(taskAssignees.taskId, taskId))).map((a) => a.userId);
+  await db.delete(taskAssignees).where(eq(taskAssignees.taskId, taskId));
+  if (others.length) await db.insert(taskAssignees).values(others.map((userId) => ({ taskId, userId })));
+  for (const uid of others.filter((u) => !current.includes(u) && u !== before.ownerId)) {
+    await notifyTask({ to: uid, by: me, kind: "assignee", taskId, title: before.title, dueDate: before.dueDate, engagementId: e.id });
+  }
+  revalidatePath("/", "layout");
+}

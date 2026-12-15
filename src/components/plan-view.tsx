@@ -5,10 +5,10 @@ import { useEffect, useMemo, useRef, useState, useTransition } from "react";
 import { useRouter, useSearchParams, usePathname } from "next/navigation";
 import type { FullTask } from "@/lib/queries";
 import type { phases as phasesT, users as usersT } from "@/db/schema";
-import { PersonPicker, PeoplePicker } from "./person-picker";
+import { TeamPicker } from "./person-picker";
 import { NewTaskBar } from "./new-task-bar";
 import { TaskComments, type Viewer } from "./task-comments";
-import { createTask, updateTask, createPhase, setAssignees, setMyPriority, addTaskLink, removeTaskLink, deleteTask } from "@/actions/tasks";
+import { setTaskPeople, createTask, updateTask, createPhase, setMyPriority, addTaskLink, removeTaskLink, deleteTask } from "@/actions/tasks";
 import { Avatar, StatusPill, PriorityDot, Icon, Empty, statusTone } from "./ui";
 import { TASK_STATUSES, PRIORITIES, MY_PRIORITIES, CONTENT_FORMATS } from "@/lib/constants";
 import { fmtDate, isOverdue, todayISO } from "@/lib/format";
@@ -102,7 +102,7 @@ export function PlanView({ engagementId, tasks, phases, people, me }: { engageme
         <div className="card overflow-x-auto">
           <div className="min-w-[1240px]">
             <div className={`${GRID} px-4 py-3 text-xs font-semibold text-ink-3 border-b border-line`}>
-              <span /><span>Task</span><span>Owner + assignees</span><span>Status</span><span>Due</span><span>Priority</span><span>Notes</span><span>Links</span>
+              <span /><span>Task</span><span>Assigned to</span><span>Status</span><span>Due</span><span>Priority</span><span>Notes</span><span>Links</span>
             </div>
             {groups.map((g) => (
               <div key={g.id}>
@@ -188,8 +188,8 @@ function TaskRow({ t, people, onOpen, isSub, subs, expanded, onToggle, onAddSub 
         </div>
       </div>
       <div className="flex items-center gap-1.5 min-w-0 pt-0.5">
-        <PersonPicker compact people={people} value={t.ownerId} onChange={(id) => save({ ownerId: id })} className="flex-1" />
-        <span className="inline-flex pl-1">{t.assigneeIds.map((id) => { const p = people.find((x) => x.id === id); return p ? <span key={id} className="-ml-1.5 rounded-full border-2 border-panel"><Avatar name={p.name} src={p.avatarUrl} size={20} /></span> : null; })}</span>
+        <TeamPicker compact people={people} ownerId={t.ownerId} assigneeIds={t.assigneeIds} className="flex-1"
+          onChange={({ ownerId, assigneeIds }) => start(() => setTaskPeople(t.id, ownerId, assigneeIds))} />
       </div>
       <select key={t.status} aria-label="Status" defaultValue={t.status} onChange={(e) => save({ status: e.target.value as FullTask["status"] })}
         className="field min-h-8 px-2 text-[13px] font-medium mt-0.5 cursor-pointer" style={{ background: statusTone[t.status]?.[0], color: statusTone[t.status]?.[1], borderColor: "transparent" }}>
@@ -391,10 +391,9 @@ function TaskDrawer({ task: t, engagementId, all, phases, people, me, onOpen, on
               <option value="">Pick a format</option>{CONTENT_FORMATS.map((f) => <option key={f.id} value={f.id}>{f.label}</option>)}
             </select>
           </>}
-          <span className="text-ink-3">Owner</span>
-          <PersonPicker people={people} value={t.ownerId} onChange={(id) => save({ ownerId: id })} />
-          <span className="text-ink-3 self-start pt-1.5">Assignees</span>
-          <PeoplePicker people={people} value={t.assigneeIds} exclude={t.ownerId ? [t.ownerId] : []} onChange={(ids) => start(() => setAssignees(t.id, ids))} />
+          <span className="text-ink-3">Assigned to</span>
+          <TeamPicker people={people} ownerId={t.ownerId} assigneeIds={t.assigneeIds}
+            onChange={({ ownerId, assigneeIds }) => start(() => setTaskPeople(t.id, ownerId, assigneeIds))} />
           <span className="text-ink-3">Phase</span>
           {parent ? <span className="text-ink-2">Same as “{parent.title}”</span> : (
             <select className="field" defaultValue={t.phaseId ?? ""} onChange={(e) => save({ phaseId: e.target.value || null })}>

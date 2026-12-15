@@ -3,7 +3,7 @@
 import { RichNotes } from "./rich-text";
 import { useState, useTransition } from "react";
 import { createTask } from "@/actions/tasks";
-import { PersonPicker, PeoplePicker, type PickPerson } from "./person-picker";
+import { TeamPicker, type PickPerson } from "./person-picker";
 import { Icon } from "./ui";
 import { TASK_STATUSES, PRIORITIES, CONTENT_FORMATS } from "@/lib/constants";
 
@@ -37,7 +37,7 @@ export function NewTaskBar({ engagementId, phases, people }: { engagementId: str
           isContent: f.isContent, contentFormat: f.contentFormat || null,
         });
         // Keep the phase, owner and due date so several tasks for the same person/phase are quick to add
-        setF((x) => ({ ...EMPTY, phaseId: x.phaseId, ownerId: x.ownerId, dueDate: x.dueDate }));
+        setF((x) => ({ ...EMPTY, phaseId: x.phaseId, ownerId: x.ownerId, assigneeIds: x.assigneeIds, dueDate: x.dueDate }));
       } catch (err) {
         setError(err instanceof Error ? err.message : "Couldn't add the task");
       }
@@ -48,7 +48,8 @@ export function NewTaskBar({ engagementId, phases, people }: { engagementId: str
     <form className="card p-3 flex flex-col gap-3" onSubmit={(e) => { e.preventDefault(); submit(); }}>
       <div className="flex flex-wrap items-center gap-2">
         <input className="field flex-1 min-w-[240px]" placeholder="Task name" value={f.title} onChange={(e) => set({ title: e.target.value })} aria-label="New task name" />
-        <PersonPicker people={people} value={f.ownerId} onChange={(id) => set({ ownerId: id })} noneLabel="Owner" label="Owner" className="w-[200px]" />
+        <TeamPicker people={people} ownerId={f.ownerId} assigneeIds={f.assigneeIds} noneLabel="Assign to" className="w-[200px]"
+          onChange={({ ownerId, assigneeIds }) => set({ ownerId, assigneeIds })} />
         <label className="relative">
           <span className="sr-only">Due date</span>
           <input type="date" className="field w-[160px]" value={f.dueDate} onChange={(e) => set({ dueDate: e.target.value })} title="Due date" />
@@ -63,9 +64,6 @@ export function NewTaskBar({ engagementId, phases, people }: { engagementId: str
 
       {more && (
         <div className="grid gap-3 border-t border-line-2 pt-3" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))" }}>
-          <div className="flex flex-col gap-1 text-[13px] text-ink-2 col-span-full">Assignees
-            <PeoplePicker people={people} value={f.assigneeIds} exclude={f.ownerId ? [f.ownerId] : []} onChange={(ids) => set({ assigneeIds: ids })} />
-          </div>
           <label className="flex flex-col gap-1 text-[13px] text-ink-2">Phase
             <select className="field" value={f.phaseId} onChange={(e) => set({ phaseId: e.target.value })}>
               <option value="">No phase</option>{phases.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
