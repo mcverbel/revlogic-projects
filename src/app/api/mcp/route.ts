@@ -16,6 +16,7 @@ import { ensureClientActivityTable } from "@/lib/client-activity";
 import { oauthLog, userForAccessToken } from "@/lib/oauth";
 import { DESIGN_BOARD_SLUG } from "@/lib/design-board";
 import { appUrl } from "@/lib/app-url";
+import { SYNC_TOOLS, ToolError, listEngagementTasks, updateEngagementTask, createEngagementTask, linkTask } from "@/lib/engagement-sync";
 import { importAsanaTasks, TEMP_TOKEN_HOURS, TEMP_TOKEN_LABEL } from "@/lib/asana-import";
 
 const PERSON = { type: "object", properties: { name: { type: "string" }, email: { type: "string" } } };
@@ -41,6 +42,8 @@ const TOOLS = [
     description: "Journey stage, open tasks, overdue items and pending suggested tasks for one engagement.",
     inputSchema: { type: "object", required: ["engagement"], properties: { engagement: { type: "string" } } },
   },
+  // Engagement-wide task tools for syncing with outside trackers (src/lib/engagement-sync.ts).
+  ...SYNC_TOOLS,
   {
     name: "engagements_to_sync",
     description: "Engagements to sync from Aurasell: their linked Aurasell account ids and/or the client's email domains (find the account with search_accounts by domain when no id is linked), plus Aurasell meeting ids already processed for suggested tasks. Use first, then add_suggestions for new recorded meetings and save_client_activity for every engagement.",
@@ -232,17 +235,25 @@ async function runTool(userId: string, name: string, args: Record<string, any>) 
     return { created };
   }
   if (name === "import_asana_completed_tasks") return importAsanaTasks(userId, args);
+  if (name === "list_engagement_tasks") return listEngagementTasks(userId, args);
+  if (name === "update_engagement_task") return updateEngagementTask(userId, args);
+  if (name === "create_engagement_task") return createEngagementTask(userId, args);
+  if (name === "link_task") return linkTask(userId, args);
   throw new Error(`Unknown tool ${name}`);
 }
 
 // Tools a person's own ChatGPT or Claude gets after signing in. The sync and import tools stay for
 // tokens made on the Connections page (scheduled tasks and the Asana migration).
-const PERSONAL_TOOLS = new Set(["my_tasks", "update_task", "create_task", "engagement_summary"]);
+const PERSONAL_TOOLS = new Set(["my_tasks", "update_task", "create_task", "engagement_summary", ...SYNC_TOOLS.map((t) => t.name)]);
 const ANNOTATIONS: Record<string, { title: string; readOnlyHint: boolean; destructiveHint?: boolean; openWorldHint: boolean }> = {
   my_tasks: { title: "My tasks", readOnlyHint: true, openWorldHint: false },
   engagement_summary: { title: "Engagement summary", readOnlyHint: true, openWorldHint: false },
   update_task: { title: "Update a task", readOnlyHint: false, destructiveHint: false, openWorldHint: false },
   create_task: { title: "Add a task", readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+  list_engagement_tasks: { title: "List an engagement's tasks", readOnlyHint: true, openWorldHint: false },
+  update_engagement_task: { title: "Update an engagement task", readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+  create_engagement_task: { title: "Add an engagement task", readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+  link_task: { title: "Link a task to an outside tracker", readOnlyHint: false, destructiveHint: false, openWorldHint: false },
   import_asana_completed_tasks: { title: "Import completed Asana tasks", readOnlyHint: false, destructiveHint: false, openWorldHint: false },
 };
 
@@ -307,6 +318,7 @@ export async function POST(req: Request) {
         const out = await runTool(who.userId, name, (msg.params?.arguments ?? {}) as Record<string, any>); // eslint-disable-line @typescript-eslint/no-explicit-any
         return reply({ content: [{ type: "text", text: JSON.stringify(out, null, 2) }], structuredContent: Array.isArray(out) ? { items: out } : out });
       } catch (err) {
+        if (err instanceof ToolError) return reply({ content: [{ type: "text", text: JSON.stringify({ error: { code: err.code, message: err.message, ...err.extra } }, null, 2) }], isError: true });
         // Include the database's own reason (drizzle puts it in .cause) so errors can be diagnosed.
         const e = err as Error & { cause?: { message?: string } };
         return reply({ content: [{ type: "text", text: [e.message?.split("\nparams:")[0], e.cause?.message].filter(Boolean).join(" | ") }], isError: true });

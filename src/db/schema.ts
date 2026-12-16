@@ -1,7 +1,8 @@
 import {
   type AnyPgColumn,
-  pgTable, pgEnum, uuid, text, timestamp, date, boolean, integer, jsonb, primaryKey, index, bigserial,
+  pgTable, pgEnum, uuid, text, timestamp, date, boolean, integer, jsonb, primaryKey, index, bigserial, uniqueIndex,
 } from "drizzle-orm/pg-core";
+import { sql } from "drizzle-orm";
 
 export const userRole = pgEnum("user_role", ["admin", "member"]);
 export const journeyStage = pgEnum("journey_stage", [
@@ -125,12 +126,19 @@ export const tasks = pgTable("tasks", {
   statusOptionId: uuid("status_option_id"),
   waitingOnClient: boolean("waiting_on_client").notNull().default(false),
   sourceSuggestionId: uuid("source_suggestion_id"),
+  // Link to the matching item in an outside tracker (set by sync integrations through the connector).
+  externalSource: text("external_source"),
+  externalId: text("external_id"),
   completedAt: timestamp("completed_at", { withTimezone: true }),
   sortOrder: integer("sort_order").notNull().default(0),
   createdBy: uuid("created_by").references(() => users.id),
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
-}, (t) => [index("tasks_eng_due").on(t.engagementId, t.dueDate), index("tasks_owner_status").on(t.ownerId, t.status)]);
+}, (t) => [
+  index("tasks_eng_due").on(t.engagementId, t.dueDate), index("tasks_owner_status").on(t.ownerId, t.status),
+  uniqueIndex("tasks_external_link").on(t.engagementId, t.externalSource, t.externalId).where(sql`external_source is not null and external_id is not null`),
+  index("tasks_eng_updated").on(t.engagementId, t.updatedAt),
+]);
 
 export const taskAssignees = pgTable("task_assignees", {
   taskId: uuid("task_id").references(() => tasks.id, { onDelete: "cascade" }).notNull(),
