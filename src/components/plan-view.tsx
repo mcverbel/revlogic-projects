@@ -151,6 +151,8 @@ export function PlanView({ engagementId, tasks, phases, people, me }: { engageme
                     </div>
                   );
                 })}
+                <AddPhaseTaskRow engagementId={engagementId} phaseId={g.id === "none" ? null : g.id} phaseName={g.name}
+                  kind={filter === "milestone" ? "milestone" : filter === "content" ? "content" : "task"} contentFormat={filter === "content" ? fmt || null : null} />
               </div>
             ))}
           </div>
@@ -231,6 +233,50 @@ function TaskRow({ t, people, onOpen, isSub, subs, expanded, onToggle, onAddSub 
       </select>
       <div className="min-w-0 text-[13px] text-ink-2 leading-snug pt-1"><RichNotes compact value={t.notes ?? ""} placeholder="Add a note" onSave={(v) => save({ notes: v || null })} /></div>
       <button onClick={onOpen} title="Manage links" className={`mt-1 inline-flex items-center gap-1.5 text-[12.5px] cursor-pointer ${t.links.length ? "text-mint" : "text-ink-3 hover:text-ink"}`}><Icon name="link" size={14} />{t.links.length || "+"}</button>
+    </div>
+  );
+}
+
+/** "+ Add task" at the end of a phase: the new task lands in that phase. With Milestones or Content
+ *  showing, it's made a milestone or content so it doesn't disappear from the view. */
+function AddPhaseTaskRow({ engagementId, phaseId, phaseName, kind, contentFormat }: {
+  engagementId: string; phaseId: string | null; phaseName: string; kind: "task" | "milestone" | "content"; contentFormat: string | null;
+}) {
+  const [editing, setEditing] = useState(false);
+  const [v, setV] = useState("");
+  const [err, setErr] = useState("");
+  const [pending, start] = useTransition();
+  const noun = kind === "milestone" ? "milestone" : kind === "content" ? "content piece" : "task";
+  const submit = () => {
+    const title = v.trim();
+    if (!title) return;
+    setV(""); setErr("");
+    start(async () => {
+      try {
+        await createTask(engagementId, { title, phaseId, isMilestone: kind === "milestone", isContent: kind === "content", contentFormat: kind === "content" ? contentFormat : null });
+      } catch (e) { setErr(e instanceof Error ? e.message : `Couldn't add the ${noun}`); setV(title); }
+    });
+  };
+  if (!editing) {
+    return (
+      <div className="px-4 py-1.5 border-b border-line-2">
+        <button type="button" className="ml-[40px] text-[13px] text-ink-3 hover:text-mint px-2 py-1.5 rounded" onClick={() => setEditing(true)}>
+          + Add {noun}
+        </button>
+      </div>
+    );
+  }
+  return (
+    <div className="px-4 py-2 border-b border-line-2">
+      <form className="ml-[40px] flex items-center gap-2 max-w-[620px]" onSubmit={(e) => { e.preventDefault(); submit(); }}>
+        <span aria-hidden className="text-mint font-semibold">+</span>
+        <input className="field flex-1 min-h-9" value={v} onChange={(e) => setV(e.target.value)} autoFocus
+          placeholder={`New ${noun} in ${phaseName}`} aria-label={`Add a ${noun} to ${phaseName}`}
+          onKeyDown={(e) => { if (e.key === "Escape") { setV(""); setEditing(false); } }} />
+        <button className="btn btn-ghost" disabled={!v.trim() || pending}>Add</button>
+        <button type="button" className="btn btn-ghost" onClick={() => { setV(""); setErr(""); setEditing(false); }}>Cancel</button>
+      </form>
+      {err && <p role="alert" className="m-0 mt-1 ml-[40px] text-[12.5px] text-red">{err}</p>}
     </div>
   );
 }
