@@ -44,6 +44,12 @@ export function PlanView({ engagementId, tasks, phases, people, me }: { engageme
     router.replace(q.size ? `${pathname}?${q}` : pathname, { scroll: false });
   };
   const [fmt, setFmt] = useState("");
+  // Hide done tasks: a toggle remembered in this browser, for every project.
+  const [hideDone, setHideDone] = useState(false);
+  useEffect(() => { try { setHideDone(localStorage.getItem("plan-hide-done") === "1"); } catch { /* storage unavailable */ } }, []);
+  const flipHideDone = () => setHideDone((h) => { try { localStorage.setItem("plan-hide-done", h ? "0" : "1"); } catch { /* storage unavailable */ } return !h; });
+  const doneCount = tasks.filter((t) => t.status === "done").length;
+  const showDone = (t: FullTask) => !hideDone || t.status !== "done";
   const [newTitle, setNewTitle] = useState("");
   const [newPhase, setNewPhase] = useState("");
   const [pending, start] = useTransition();
@@ -69,7 +75,7 @@ export function PlanView({ engagementId, tasks, phases, people, me }: { engageme
     return m;
   }, [tasks]);
   const isTop = (t: FullTask) => !t.parentTaskId || !tasks.some((p) => p.id === t.parentTaskId);
-  const childrenOf = (t: FullTask) => (kids.get(t.id) ?? []).filter((c) => filter === "all" || matches(c));
+  const childrenOf = (t: FullTask) => (kids.get(t.id) ?? []).filter((c) => (filter === "all" || matches(c)) && showDone(c));
   // A parent stays visible when any of its subtasks match the filter, so they're never orphaned.
   // Phases named like "rampREV M3 · …" or "Shared M1 · …" group under their first word.
   const revOf = (name: string) => { const w = name.trim().split(/\s+/)[0] ?? ""; return /REV$/i.test(w) || /^shared$/i.test(w) ? w : null; };
@@ -80,14 +86,15 @@ export function PlanView({ engagementId, tasks, phases, people, me }: { engageme
     if (phaseSel.startsWith("rev:")) { const ph = phases.find((p) => p.id === t.phaseId); return !!ph && revOf(ph.name) === phaseSel.slice(4); }
     return t.phaseId === phaseSel.slice(2);
   };
-  const shownTop = tasks.filter((t) => isTop(t) && inPhase(t) && (matches(t) || childrenOf(t).length > 0));
+  // A done parent stays visible while it has open subtasks.
+  const shownTop = tasks.filter((t) => isTop(t) && inPhase(t) && ((matches(t) && showDone(t)) || childrenOf(t).length > 0));
   const visible = shownTop.flatMap((t) => [t, ...childrenOf(t)]);
   const groups = useMemo(() => {
     const g = phases.map((p) => ({ id: p.id, name: p.name, tasks: shownTop.filter((t) => t.phaseId === p.id) }));
     const none = shownTop.filter((t) => !t.phaseId || !phases.some((p) => p.id === t.phaseId));
     if (none.length || !phases.length) g.push({ id: "none", name: phases.length ? "No phase" : "Tasks", tasks: none });
     return phaseSel ? g.filter((x) => x.tasks.length > 0) : g;
-  }, [phases, shownTop, phaseSel]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [phases, shownTop, phaseSel, hideDone]); // eslint-disable-line react-hooks/exhaustive-deps
   const person = (id?: string | null) => people.find((p) => p.id === id);
 
   return (
@@ -103,6 +110,10 @@ export function PlanView({ engagementId, tasks, phases, people, me }: { engageme
             <button aria-pressed={filter === "milestone"} onClick={() => setFilter("milestone")}><span aria-hidden className="inline-block w-2 h-2 rotate-45 bg-mint-2 mr-1.5" />Milestones</button>
             <button aria-pressed={filter === "content"} onClick={() => setFilter("content")}><span className="inline-flex align-[-2px] mr-1"><ContentIcon size={13} /></span>Content</button>
           </div>
+          <button type="button" className="btn btn-ghost min-h-11" aria-pressed={hideDone} onClick={flipHideDone}
+            title={hideDone ? "Done tasks are hidden" : "Done tasks are showing"}>
+            {hideDone ? `Show done (${doneCount})` : "Hide done"}
+          </button>
           {phases.length > 0 && (
             <select className="field min-h-11 w-52" aria-label="Phase" value={phaseSel} onChange={(e) => pickPhase(e.target.value)}>
               <option value="">Phase: All</option>
@@ -135,7 +146,7 @@ export function PlanView({ engagementId, tasks, phases, people, me }: { engageme
             {groups.map((g) => (
               <div key={g.id}>
                 <div className="px-4 pt-3 pb-2 bg-panel-2 border-b border-line-2 text-xs font-semibold text-ink-2">{g.name} <span className="text-ink-3 font-normal">· {g.tasks.length}</span></div>
-                {g.tasks.length === 0 && <Empty>{filter === "all" ? "No tasks in this phase." : "Nothing here matches."}</Empty>}
+                {g.tasks.length === 0 && <Empty>{filter !== "all" ? "Nothing here matches." : hideDone ? "No open tasks in this phase." : "No tasks in this phase."}</Empty>}
                 {g.tasks.map((t) => {
                   const all = kids.get(t.id) ?? [];
                   const subs = childrenOf(t);
